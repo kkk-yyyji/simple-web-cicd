@@ -1,0 +1,44 @@
+name: Docker Build & Deploy AliECS
+on:
+  push:
+    branches: [ main ] # 代码推送到main分支自动触发流水线
+
+jobs:
+  build-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      # 1. 拉取仓库代码
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # 2. 登录阿里云容器镜像服务ACR
+      - name: Login Alibaba ACR
+        uses: aliyun/acr-login@v1
+        with:
+          login-server: ${{ secrets.ACR_LOGIN_SERVER }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      # 3. 构建并推送Docker镜像
+      - name: Build & Push Docker Image
+        env:
+          IMAGE_NAME: simple-web-cicd
+          IMAGE_TAG: latest
+        run: |
+          docker build -t ${{ secrets.ACR_LOGIN_SERVER }}/$IMAGE_NAME:$IMAGE_TAG .
+          docker push ${{ secrets.ACR_LOGIN_SERVER }}/$IMAGE_NAME:$IMAGE_TAG
+
+      # 4. 远程连接ECS部署服务
+      - name: Deploy to Ali ECS
+        uses: appleboy/ssh-action@master
+        with:
+          host: ${{ secrets.ECS_HOST }}
+          username: ${{ secrets.ECS_USER }}
+          password: ${{ secrets.ECS_PWD }}
+          script: |
+            # 登录ECS内Docker，拉取新镜像
+            docker login ${{ secrets.ACR_LOGIN_SERVER }} -u ${{ secrets.ACR_USERNAME }} -p ${{ secrets.ACR_PASSWORD }}
+            # 停止并删除旧容器
+            docker rm -f web-demo || true
+            # 启动新容器，映射5000端口
+            docker run -d --name web-demo -p 5000:5000 ${{ secrets.ACR_LOGIN_SERVER }}/simple-web-cicd:latest
